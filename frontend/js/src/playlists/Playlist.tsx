@@ -880,6 +880,7 @@ export default function PlaylistPage() {
                 switchMode={addAlbum}
                 onUnknownMBID={addAlbum}
                 placeholder="Track name, or track/release URL or MBID"
+                searchMusicBrainz
                 expectedPayload="trackmetadata"
               />
             </Card>

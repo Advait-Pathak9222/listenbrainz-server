@@ -26,6 +26,16 @@ import {
 } from "./constants";
 
 const THROTTLE_MILLISECONDS = 1500;
+const PLAYLIST_SEARCH_LIMIT = 10;
+
+type RecordingSearchResult = Pick<
+  ACRMSearchResult,
+  "recording_mbid" | "recording_name" | "artist_credit_name"
+> & {
+  disambiguation?: string;
+  release_mbid?: string;
+  release_name?: string;
+};
 
 type PayloadType = "trackmetadata" | "recording";
 // Allow for returning results of two different types while maintaining
@@ -52,6 +62,7 @@ type SearchTrackOrMBIDProps = {
   // Called for a bare MBID that is not a recording, e.g. a release MBID
   onUnknownMBID?: (mbid: string) => void;
   placeholder?: string;
+  searchMusicBrainz?: boolean;
 } & ConditionalReturnValue;
 
 const SearchTrackOrMBID = forwardRef<
@@ -68,14 +79,15 @@ const SearchTrackOrMBID = forwardRef<
     onSearchTextChange,
     onUnknownMBID,
     placeholder = "Track name or MusicBrainz URL/MBID",
+    searchMusicBrainz = false,
   }: SearchTrackOrMBIDProps,
   inputRefForParent
 ) {
   const { APIService } = useContext(GlobalAppContext);
-  const { lookupMBRecording } = APIService;
+  const { lookupMBRecording, recordingLookup } = APIService;
   const dropdownRef = DropdownRef();
   const [inputValue, setInputValue] = useState(defaultValue ?? "");
-  const [searchResults, setSearchResults] = useState<Array<ACRMSearchResult>>(
+  const [searchResults, setSearchResults] = useState<RecordingSearchResult[]>(
     []
   );
   const [selectedIndex, setSelectedIndex] = useState(-1);
@@ -135,6 +147,27 @@ const SearchTrackOrMBID = forwardRef<
       throttle(
         async (searchString: string) => {
           try {
+            if (searchMusicBrainz) {
+              const { recordings } = await recordingLookup(
+                searchString,
+                0,
+                PLAYLIST_SEARCH_LIMIT
+              );
+              setSearchResults(
+                recordings.map((recording) => ({
+                  recording_name: recording.title,
+                  recording_mbid: recording.id,
+                  artist_credit_name: (recording["artist-credit"] ?? [])
+                    .map(({ name, joinphrase }) => name + (joinphrase ?? ""))
+                    .join(""),
+                  disambiguation: recording.disambiguation,
+                  release_name: recording.releases?.[0]?.title,
+                  release_mbid: recording.releases?.[0]?.id,
+                }))
+              );
+              return;
+            }
+
             const response = await fetch(
               "https://labs.api.listenbrainz.org/recording-search/json",
               {
@@ -157,7 +190,7 @@ const SearchTrackOrMBID = forwardRef<
         THROTTLE_MILLISECONDS,
         { leading: false, trailing: true }
       ),
-    [handleError, setSearchResults]
+    [handleError, recordingLookup, searchMusicBrainz]
   );
 
   const throttledHandleValidMBID = useMemo(
@@ -244,7 +277,7 @@ const SearchTrackOrMBID = forwardRef<
     ]
   );
 
-  const selectSearchResult = (track: ACRMSearchResult) => {
+  const selectSearchResult = (track: RecordingSearchResult) => {
     if (expectedPayload === "recording") {
       // Expecting a recording, fetch it so we can return it
       throttledHandleValidMBID(track.recording_mbid, track.release_mbid);
@@ -334,7 +367,13 @@ const SearchTrackOrMBID = forwardRef<
             tabIndex={-1}
           >
             {searchResults.map((track, index) => {
-              const trackNameAndArtistName = `${track.recording_name} - ${track.artist_credit_name}`;
+              const disambiguation = track.disambiguation?.trim();
+              const recordingTitle = disambiguation
+                ? `${track.recording_name} (${disambiguation})`
+                : track.recording_name;
+              const label = track.artist_credit_name
+                ? `${recordingTitle} - ${track.artist_credit_name}`
+                : recordingTitle;
               return (
                 <option
                   key={track.recording_mbid}
@@ -345,9 +384,9 @@ const SearchTrackOrMBID = forwardRef<
                       : {}
                   }
                   aria-selected={index === selectedIndex}
-                  title={trackNameAndArtistName}
+                  title={label}
                 >
-                  {trackNameAndArtistName}
+                  {label}
                 </option>
               );
             })}
